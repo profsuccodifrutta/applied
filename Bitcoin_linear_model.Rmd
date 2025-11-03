@@ -1,0 +1,779 @@
+---
+title: "A Bitcoin Linear Model"
+author: "Matteo Cristina"
+output:
+  pdf_document: default
+  html_document: default
+---
+
+# Introduction
+
+The purpose of this analysis is to examine whether there are relationships 
+between Bitcoin returns and various other variables, which will be presented 
+shortly. The primary objective is to predict future returns. 
+
+In recent years, the cryptocurrency market has experienced a surge in popularity 
+and financial significance, capturing the attention of investors, researchers, 
+and the media alike. This growing interest has led to an increasing demand for 
+effective models that can explain the complexities of cryptocurrency price 
+movements. As of today the existing literature has largely relied on ARIMA and
+GARCH models, but I will work with a different approach. With this analysis I 
+aim to model this complex phenomenon with simple but effective tools, 
+specifically I'll fit a linear regression model.
+
+The dataset contains several variables, both macroeconomic indicators and
+on-chain metrics, I belive that on-chain data can provide valuable insights into 
+market dynamics. 
+
+To be clear, a blockchain can be imagined as a sequence of blocks, each 
+containing a list of informations. Once a new block is added, it becomes part of
+the chain, that cannot be altered. In the Bitcoin blockchain, a block is added 
+when miners solve a complex mathematical problem through a process called proof 
+of work, and doing so they verify and validate the transactions (and all infos). 
+On-chain data refers to the information recorded on this blockchain, such as the 
+number of transactions, the number of active users, and a bunch of other metrics.
+
+## Packages used
+
+```{r}
+suppressPackageStartupMessages(library(corrplot))
+suppressPackageStartupMessages(suppressWarnings(library(leaps)))
+suppressPackageStartupMessages(suppressWarnings(library(glmnet)))
+suppressPackageStartupMessages(library(car))
+```
+
+
+## Presenting The Dataset
+
+```{r, echo=FALSE}
+df = read.csv("btc_weekly_data5.csv")
+
+data = df[,-1] #removing date column
+data$real_cap_var = data$real.cap.percent
+data = data[,-c(5,19,13,14)]
+```
+
+The dataset present 347 weekly observations of 16 variables, obtained combining
+different sources. The period taken into consideration goes from 15/04/2018 to 
+01/12/2024. 
+
+Names of the variables:
+```{r}
+colnames(data)
+```
+
+- ggt = is a score that defines the interest of resarch of a determined topic in 
+a specific geografical region. in this case the key word is: Bitcoin, for the 
+entire world. The scores ranges from 0 to 100, an high score represents high 
+interest in the topic. (Source = https://trends.google.it/trends/)
+
+- open_int = represents the change in open interest. Which represents the 
+total number of future contracts that are currently open, related to bitcoin 
+futures. (Source = https://www.cftc.gov/MarketReports/CommitmentsofTraders/index.htm)
+
+- non_comm / comm = represent the spread of the open positions (positions 
+opened-positions closed) detained from non commercial and commercial traders. 
+This data comes from the commitment of traders report (COT), which is a document 
+provided on a weekly basis by the CFTC (commodity futures trading commissions).
+(Source = https://www.cftc.gov/MarketReports/CommitmentsofTraders/index.htm)
+
+- fg_value = the fear and greed index, a metric widely used not only in the 
+crypto market but also in stocks. It is a score that ranges form 0 to 100, the 
+higher the score the more greed among the market partecipants. It is a complex 
+measure calculated using several data, such as volatility, volume, momentum, 
+social  media sentiment, bitcoin dominance and google trends search. 
+(Source = https://alternative.me/crypto/fear-and-greed-index/)
+
+- m2 = variations of the money supply measure M2, units are billion of dollars.
+(Source =  https://fred.stlouisfed.org/categories/24)
+
+- fed_asset = variations of the american central bank balance sheet, it refers to 
+the total assets held by the Fed. The units are Million of dollars. (Source = 
+https://fred.stlouisfed.org/categories)
+
+- log_sp500 / log_nifty / log_btc / log_eth = are the return of the asset: sp500,
+nifty50, bitcoin and ethereum. All calculated as follows :
+
+\[
+R_t = \ln\left(\frac{P_t}{P_{t-1}}\right)
+\]
+
+
+  (Source = https://fred.stlouisfed.org/categories and https://www.investing.com/)
+
+- mvrv_zscore = MVRV provides a relationship between Bitcoin's current market 
+value and the value it was purchased for (realized value), indeed MVRV is equal 
+to the ratio: market value / realized value. Calculated as follows:
+
+\[
+\text{MVRV Z-Score} = \frac{\text{MVRV} - \text{MVRV mean}}{\text{MVRV std}}
+\]
+
+
+  (Source = https://charts.bgeometrics.com/index.html)
+
+- minerse_reserve = the amount of coins that are in miners' wallets. 
+(Source = Source = https://charts.bgeometrics.com/index.html)
+
+- waves6mm / waves1to2yy = Bitcoin Hodl Waves Supply refers to the amount of 
+bitcion that has not moved in a specific time, reflecting the amount of btc held 
+by investors over time periods. In this case periods are 6 months, and 1-2years.
+(Source = https://charts.bgeometrics.com/index.html)
+
+- real_cap_var = realized capitalization percentage, indicates the proportion of 
+capital inflows or outflows relative to the total realized capitalization. It 
+helps to understand whether more capital is entering or leaving the bitcoin 
+market. (Source = https://charts.bgeometrics.com/index.html) 
+
+\newpage
+# Showing the data
+
+Since the dependent variable in this analysis will be the bitcoin logarithmic
+return is usefull to show a scatter plot of predictors against the log_btc variable.
+
+```{r, echo=FALSE, fig.height=10, fig.width= 8}
+par(mfrow = c(5, 3), mar = c(4, 4, 2, 1))
+plot(data$ggt, data$log_btc, ylab = "Btc return", xlab = "ggt")
+plot(data$open_int, data$log_btc, ylab = "Btc return", xlab = "open_int")
+plot(data$non_comm, data$log_btc, ylab = "Btc return", xlab = "non_comm")
+plot(data$fg_value, data$log_btc, ylab = "Btc return", xlab = "fg_value")
+plot(data$m2, data$log_btc, ylab = "Btc return", xlab = "m2")
+plot(data$fed_asset, data$log_btc, ylab = "Btc return", xlab = "fed_asset")
+plot(data$comm, data$log_btc, ylab = "Btc return", xlab = "comm")
+plot(data$log_sp500, data$log_btc, ylab = "Btc return", xlab = "log_sp500")
+plot(data$log_nifty, data$log_btc, ylab = "Btc return", xlab = "log_nifty")
+plot(data$log_eth, data$log_btc, ylab = "Btc return", xlab = "log_eth")
+plot(data$mvrv_zscore, data$log_btc, ylab = "Btc return", xlab = "mvrv_zscore")
+plot(data$miners_reserve, data$log_btc, ylab = "Btc return", xlab = "minerse_reserve")
+plot(data$waves6mm, data$log_btc, ylab = "Btc return", xlab = "waves6mm")
+plot(data$waves1to2yy, data$log_btc, ylab = "Btc return", xlab = "waves1to2yy")
+plot(data$real_cap_var, data$log_btc, ylab = "Btc return", xlab = "real_cap_var")
+```
+
+As shown above we can immediatly see a linear relationship with fg_value, 
+for all other variables it's not really evident any particular pattern.
+
+Here a correlation matrix to check the relationship among all the covarietes. 
+
+
+```{r, echo=FALSE}
+cor_matrix = cor(data)
+corrplot(cor_matrix, 
+         method = "number", 
+         type = "upper", 
+         order = "hclust", 
+         addCoef.col = "black", 
+         tl.col = "black", 
+         tl.srt = 45,
+         number.cex = 0.5)
+```
+What we want to see is the correlation with the log_btc column to be high and 
+between the covariates to be low, in order to avoid problems with collinearity.
+The highest correlation with the log_btc are with the variables fg_value = 0.48,
+and real_cap_var = 0.46. Also log_nifty, comm and non_comm  have correlations 
+slighly above 20%. 
+The main issue here are the correlation between the covariates, especially 
+mvrv_zscore is correlated with fg_value, real_cap_var, waves1to2yy and
+non_comm. But main concern is the correlation between mvrv_zscore and real_cap_var
+at 0.72 and also with fg_value, these correlations are not higher then the common 
+80% threshold but their effects could be not negligible, so if these covariates
+will be chosen together in variable selection further inspections will have to 
+be done. The matrix also shows high correlations for the variable non_comm, 
+especially with comm, this is reasonable since they basically act as counterparts
+in the markets, adding both to the model could arise some issues.
+
+\newpage
+
+# Defining WLS Weights
+
+For this model I've decided to fit a weighted least squares, since previus 
+analysis led to the conclusion that wls provides a better model in terms of 
+omoschedasticity and also increases the R^2. The weights I'll be using 
+are the fear and greed index values, but slightly changed. Usually these values
+reanges from 0 to 100, since I want to assign higher weights for extreme 
+observations i scaled the index by 50 and took the absolute value. Doing so a day
+with fg_value = 10 would weight the same as a day with fg_value = 90. The main 
+issue are the 0 weights values, corresponding to days with fg_value = 50, this 
+values have been changed from 0 to 1, the lowest possible weight assigned, in 
+order to avoid computational problems, therefore days with 49, 50 and 51 fg_value
+would weight the same. 
+
+Why fg_value as weight ? 
+The Fear and Greed Index captures investor sentiment. By weighting observations 
+based on this index, the model gives more importance to data points that occur 
+during significant market movements, whether they are sharp declines or rapid 
+increases in price, usually extreme values are associated with a spike in 
+volatility. Weights based on market sentiment can help to build a model that 
+is more responsive to the current situation, as it is important for the model to 
+adapt to real-time market conditions. Mapping the weights in this manner can 
+also provide a deeper understanding of the effects of these extreme market 
+conditions, which contribute to the distinctiveness of this market. 
+
+```{r}
+data$fg_weights = abs(data$fg_value - 50)
+data$fg_weights[data$fg_weights == 0] = 1
+```
+
+\newpage
+
+# Variable Selection
+
+## Best Subset Selection
+
+To perform variable selection we can try different approaches, the most 
+comprehensive would be best subset selection, since it explores all possible
+combinations of variables. I've added a polynomial term for the variable
+log_nifty, since the residual plots for this variable showed slighly some 
+quadratic behavior, the plots were obtain from the residuals of the full model
+versus every single variable using the function residualPlots().
+
+```{r}
+model = regsubsets(log_btc ~ . + I(log_nifty^2)  - fg_weights , 
+                   data = data, weights = data$fg_weights, nvmax = 100)
+summ = summary(model)
+```
+
+
+
+
+
+
+```{r, echo=FALSE, results='hide'}
+## computing akaike values
+n = 347
+aic_values = numeric(16)
+
+for (k in 1:16) {
+  rss = summ$rss[k]  
+  aic_values[k] = n * log(rss / n) + 2 * k
+}
+aic_values
+```
+
+Best subset selection finds the best model (with lowest RSS) for every model with 
+p predictors, where p in this case goes from 1 to 16. For every model has been 
+calculated and plotted below the following criteria: BIC, ADJ.R^2, CP and AIC.
+The blue vertical line correspond to the model with the best value of the criterion,
+the red line instead is the final model chosen. Choice olso based on cross
+validation mse that will be shortly discussed.
+
+```{r, echo=FALSE, fig.width=12, fig.height=10}
+par(mfrow = c(2, 2))
+for (i in 1) {
+  plot(summ$bic, type = "b", xlab = "Number of predictors", ylab = "BIC", col = 14)
+  abline(v = which.min(summ$bic), col = "blue", lty = 2)
+  abline(v = 4, col = "red", lty = 2)
+  
+  plot(summ$adjr2, type = "b", xlab = "Number of predictors", ylab = "Adjust R^2", col = 14)
+  abline(v = which.max(summ$adjr2), col = "blue", lty = 2)
+  abline(v = 4, col = "red", lty = 2)
+  
+  plot(summ$cp, type = "b", xlab = "Number of predictors", ylab = "CP", col = 14)
+  abline(v = which.min(summ$cp), col = "blue", lty = 2)
+  abline(v = 4, col = "red", lty = 2)
+  
+  plot(aic_values, type = "b", xlab = "Number of predictors", ylab = "AIC", col = 14)
+  abline(v = which.min(aic_values), col = "blue", lty = 2)
+  abline(v = 4, col = "red", lty = 2)
+}
+```
+
+The figure shows that are preferred models with increasing complexity, especially
+according to ADJ.R^2, CP and AIC, the best model would be the one with more than 11 
+variables. Instead the BIC, which is more conservative w.r.t. the other statistics
+suggests a simpler model, with 5 variables. It is evident that around 4 variables all
+graphs reach a plateau, indicating that a model with 4 variables with drastically 
+decreased complexity may be the best choice.
+
+## Leave-One-Out Cross Validation
+
+Since the main goal of this model is to predict future return, I will rely on the 
+cross validation mse test, computed through the shortcut formula for linear 
+regression models. As shown below we can see that form 1 to 5 variables 
+the mse decreases, from 6 to 13 the mse remains constant, and from 13 to 16 
+drastically increases, a clear indication of over fitting. 
+Even though the lowest mse correspond to the model with 5 variables we can see that
+the model with 4 variables behave similarly, therefore given equal performance, 
+it is better to choose the simpler model. The LOOCV leads to the results that the 
+simple model with just 4 variables is preferred. This result is  coherent with the BIC statistic, the more conservative one. Instead in terms of ADJ.R^2 we are just 
+"giving up" around 5% of the variability explained w.r.t. the model with 13 variables. 
+
+```{r, echo=FALSE}
+# Model 1 (wls1)
+wls1 <- lm(log_btc ~ real_cap_var, data = data, weights = data$fg_weights)
+
+# Model 2 (wls2)
+wls2 <- lm(log_btc ~ mvrv_zscore + real_cap_var, data = data, weights = data$fg_weights)
+
+# Model 3 (wls3)
+wls3 <- lm(log_btc ~ fg_value + mvrv_zscore + real_cap_var, data = data, weights = data$fg_weights)
+
+# Model 4 (wls4)
+wls4 <- lm(log_btc ~ fg_value + fed_asset + mvrv_zscore + real_cap_var, data = data, weights = data$fg_weights)
+
+# Model 5 (wls5)
+wls5 <- lm(log_btc ~ fg_value + fed_asset + mvrv_zscore + waves1to2yy + real_cap_var, data = data, weights = data$fg_weights)
+
+# Model 6 (wls6)
+wls6 <- lm(log_btc ~ fg_value + fed_asset + log_nifty + mvrv_zscore + waves1to2yy + real_cap_var, data = data, weights = data$fg_weights)
+
+# Model 7 (wls7)
+wls7 <- lm(log_btc ~ fg_value + fed_asset + log_sp500 + log_nifty + mvrv_zscore + waves1to2yy + real_cap_var, data = data, weights = data$fg_weights)
+
+# Model 8 (wls8)
+wls8 <- lm(log_btc ~ fg_value + fed_asset + log_sp500 + log_nifty + mvrv_zscore + miners_reserve + waves1to2yy + real_cap_var, data = data, weights = data$fg_weights)
+
+# Model 9 (wls9)
+wls9 <- lm(log_btc ~ non_comm + fg_value + fed_asset + comm + log_sp500 + log_nifty + mvrv_zscore + waves6mm + real_cap_var, data = data, weights = data$fg_weights)
+
+# Model 10 (wls10)
+wls10 <- lm(log_btc ~ non_comm + fg_value + fed_asset + comm + log_sp500 + log_nifty + mvrv_zscore + miners_reserve + waves6mm + real_cap_var, data = data, weights = data$fg_weights)
+
+# Model 11 (wls11)
+wls11 <- lm(log_btc ~ open_int + non_comm + fg_value + fed_asset + comm + log_sp500 + log_nifty + mvrv_zscore + miners_reserve + waves6mm + real_cap_var, data = data, weights = data$fg_weights)
+
+# Model 12 (wls12)
+wls12 <- lm(log_btc ~ open_int + non_comm + fg_value + m2 + fed_asset + comm + log_sp500 + log_nifty + mvrv_zscore + miners_reserve + waves6mm + real_cap_var, data = data, weights = data$fg_weights)
+
+# Model 13 (wls13)
+wls13 <- lm(log_btc ~ open_int + non_comm + fg_value + m2 + fed_asset + comm + log_sp500 + log_nifty + mvrv_zscore + miners_reserve + waves6mm + waves1to2yy + real_cap_var, data = data, weights = data$fg_weights)
+
+# Model 14 (wls14)
+wls14 <- lm(log_btc ~ open_int + non_comm + fg_value + m2 + fed_asset + comm + log_sp500 + log_nifty + mvrv_zscore + miners_reserve + waves6mm + waves1to2yy + real_cap_var + I(log_nifty^2), data = data, weights = data$fg_weights)
+
+# Model 15 (wls15)
+wls15 <- lm(log_btc ~ open_int + non_comm + fg_value + m2 + fed_asset + comm + log_sp500 + log_nifty + log_eth + mvrv_zscore + miners_reserve + waves6mm + waves1to2yy + real_cap_var + I(log_nifty^2), data = data, weights = data$fg_weights)
+
+# Model 16 (wls16)
+wls16 <- lm(log_btc ~ ggt + open_int + non_comm + fg_value + m2 + fed_asset + comm + log_sp500 + log_nifty + log_eth + mvrv_zscore + miners_reserve + waves6mm + waves1to2yy + real_cap_var + I(log_nifty^2), data = data, weights = data$fg_weights)
+
+
+```
+
+```{r, echo=FALSE}
+loocv_mse_shortcut = function(model) {
+  hatvalues = hatvalues(model)  # leverage
+  residuals = residuals(model)  # residuals
+  mse_loocv = mean((residuals / (1 - hatvalues))^2)  # Formula LOOCV
+  return(mse_loocv)
+
+}
+```
+
+
+```{r, echo=FALSE}
+test_mse_loocv = c(loocv_mse_shortcut(wls1), 
+        loocv_mse_shortcut(wls2), 
+        loocv_mse_shortcut(wls3), 
+        loocv_mse_shortcut(wls4), 
+        loocv_mse_shortcut(wls5), 
+        loocv_mse_shortcut(wls6), 
+        loocv_mse_shortcut(wls7), 
+        loocv_mse_shortcut(wls8), 
+        loocv_mse_shortcut(wls9), 
+        loocv_mse_shortcut(wls10), 
+        loocv_mse_shortcut(wls11), 
+        loocv_mse_shortcut(wls12), 
+        loocv_mse_shortcut(wls13), 
+        loocv_mse_shortcut(wls14), 
+        loocv_mse_shortcut(wls15), 
+        loocv_mse_shortcut(wls16)
+        )
+for (iter in 1:1) {
+    plot(test_mse_loocv, col = 14,type = "b", pch = 19,
+         xlab = "Number of predictors",
+         ylab = "CV error")
+    abline(v = which.min(test_mse_loocv), col = "blue", lty = 2)
+}
+```
+
+## Foreward and Backward Selection
+
+Other valid approaches for variable selection include forward and backward 
+selection. These methods are more feasible in terms of computational burden, as 
+they systematically add or remove variables based on their contribution to the 
+model's performance. These methods led to very similar results as before, 
+defining as the best model the one with 4 variables.
+
+## Lasso regression
+
+Another useful approach to perform variable selection is to use the Lasso 
+Regression, which is a shrinkage method that adds a penalty to the minimization
+problem of the standard wls. It shrinks exactly to 0 some of the coefficient, 
+leaving different from 0 just the most relevant ones. 
+When dealing with Lasso Regression is important to choose properly the tuning
+parameter, in this case called lambda, as it increases, the shrinking increases too.
+In the left figure below the 2 vertical lines highlighten the best value of lambda
+and the lambda value 1 standard deviation away from the best value, the best 
+lambda minimizes the test mse. Ideally we should choose the tuning parameter to 
+be equal to a value inside this two values, the range is : 0.001682226 0.008977534.
+
+```{r, fig.height=5, fig.width=10, echo=FALSE}
+model = lm(log_btc ~ . + I(log_nifty^2) - fg_weights, 
+           weights = data$fg_weights, data = data)
+X = model.matrix(model)[,-1]
+p = dim(X)[2] - 1
+y = data$log_btc
+grid = 10^seq(3, -5, length = 100)
+
+
+
+par(mfrow = c(1, 2))
+lasso.mod = glmnet(x = X, y, alpha = 1, standardize = TRUE, lambda = grid) 
+set.seed(1)
+cv.out1 = cv.glmnet(X, y, alpha = 1, nfolds = 25)
+plot(cv.out1)
+
+bestlam1 = cv.out1$lambda.min
+se1lam1 = cv.out1$lambda.1se
+
+
+
+lasso.mod = glmnet(X , y ,alpha=1, lambda = grid, standardize = TRUE)
+std.coeff = lasso.mod$beta[-1,] * matrix(apply(X,2,sd)[-1],nrow=p,ncol=length(grid),
+                                         byrow=FALSE)
+for (i in 1) {
+matplot(lasso.mod$lambda,t(std.coeff),type='l',lty=1,lwd=2,col=rainbow(p),
+log='x',xlab='Lambda',ylab='Standaridized Coefficients', xlim=c(1e-03,0.4))
+
+legend('topright', legend = rownames(std.coeff), col=rainbow(p), lty=1, lwd=2, 
+       cex=.6)
+
+abline(v = bestlam1, lty=2, col='orange',lwd=3)
+abline(v = se1lam1, lty=3, col='orange',lwd=3)
+}
+```
+
+We can see that several variables are shrank to 0 and  the the only coefficients 
+that still remains afther reaching the lower bound of the possible lambda values 
+are: fg_value, real_cap_var, mvrv_zscore, open_int and log_nifty. At the best 
+lambda instead, the coefficients shrank to 0 are just ggt and non_comm. 
+Overall Lasso regression suggested models with 6 or 14 variables. 
+
+# Best Overall Model
+
+The variable selection procedure has led to several possible outcomes. In 
+particular the AIC, CP and ADJ.R^2 suggested a complex model with 10 or more 
+variables, the BIC instead a simpler model with 5, and the Lasso regression 
+suggested a model with variables from 6 to 14. I believe that for the scope of 
+this model is necessary to minimize the cross validation error, and the LOOCV 
+suggested the model with 4 predictors, drastically reducing the complexity,
+therefore the best overall model is with 4 variables. The summary of the 
+best model is: 
+
+```{r}
+wls = lm(log_btc ~ fg_value + fed_asset + mvrv_zscore + real_cap_var, 
+         data = data, weights = data$fg_weights)
+summary(wls)
+```
+
+# Collinearity
+
+Collinearity in linear models is a main concern, since it could lead to an 
+increase in the variance of the estimators. In page 4, the correlation matrix
+showed that mvrv_zscore, fg_value and real_cap_var are correlated between each 
+other. This could be a major problem so it is good to check the variance 
+inflation factor (VIF), if lower that the common threshold = 10, we can say 
+that there are no issues of collinearity. 
+
+```{r}
+vif(wls)
+```
+All values are < 4, therefore there aren't any problems of collinearity.
+
+\newpage
+
+# Diagnostics
+For the model to be valid all the assuption must be checked. In particular: 
+omoschedasticity (with residuals vs fitted plot), normality of the errors (qqplot)
+and uncorrelation of the errors (residuals vs time and autocorrelation funciton).
+
+```{r,  fig.width=10, fig.height=8, echo=FALSE}
+par(mfrow = c(2, 2))
+df$date = as.Date(df$date, format = "%Y-%m-%d")
+residuals_wls = residuals(wls)
+
+for (i in 1:1) {
+  plot(fitted(wls), residuals(wls),
+       xlab = "Fitted values", ylab = "Residuals", 
+       pch = 19, cex = 0.8)
+  abline(h = 0, col = 2)
+}
+
+for (i in 1:1) {
+  qqnorm(residuals(wls), pch = 16, col = "orange")
+  qqline(residuals(wls), lwd = 2, col = "black")
+}
+
+acf(residuals_wls, main="Residuals ACF", lag.max=30)
+
+
+for (i in 1:1) {
+  plot(df$date, residuals_wls,
+       type = "l",
+       main = "Residuals vs. Time",
+       xlab = "Date",
+       ylab = "Residuals",
+       col = "black")
+  
+  abline(h = 0, col = 3)
+}
+```
+
+As shown above the omoschedasticity holds, just a few points are far away from 
+the 0 line which probably correspond to outliers that will be checked later on. 
+Also the uncorrelation of errors holds but here the main issue is the normality.
+We can see that there are problems with the tails. Shapiro test confirms the 
+non normality. Just few points deviate from the normality, and 
+by deleting the outliers, that are just 7 out of 347 observation, we actually
+reach normality of the errors. Therefore a believe that this assumption may not
+be an issue for the reliability of the inference.
+
+```{r}
+shapiro.test(residuals(wls))
+```
+```{r, echo=FALSE}
+datanooout = data[c(1  ,33 , 37, 101, 144, 240, 344),]
+wls_noout = lm(log_btc ~ fg_value + fed_asset + mvrv_zscore + real_cap_var,
+               data = datanooout, weights = datanooout$fg_weights)
+shapiro.test(residuals(wls_noout))
+```
+
+
+## Unusual Observation 
+
+### Outliers
+
+To detect outliers we can look at the studentized residuals vs the fitted values,
+if there are points that are outside the common range -3 to 3 than these points
+can be considered outliers. The range of the studentized residuals is: 
+-5.035291/4.216794. So we centainly have some, let's see how many.
+
+```{r}
+rsta = rstandard(wls)
+unique(which(rsta < -3 | rsta > 3))
+```
+Let's try to see why these values are outliers, i believe because of extreme 
+values of the response.
+
+```{r}
+df[c(1  ,33 , 37, 101, 144, 240, 344), 13] # log_btc values of outliers
+```
+
+During these weeks, we have observed significant price movements. In particular, 
+two events stand out: the outbreak of the COVID-19 pandemic and the collapse of 
+FTX, a major cryptocurrency exchange. The other highlighted points are attributed 
+to periods of high volatility, which are common in Bitcoin's history. I intend to 
+keep all these points in the model, as I want it to account for such situations 
+and help predict similar events in the future.
+
+### High Leverage Points
+
+To detect high leverage points I use the common threshold defined as :
+\[
+h_{ii} > \frac{2(p+1)}{n}
+\]
+
+Where hii are the elements on the main diagonal of the hat matrix, p the number
+of parameters (intercept excluded) and n the number of observations. Follows all
+the HLP: 
+
+```{r}
+infl <- influence(wls)
+hat <- infl$hat
+hat[which(hat>=(2*5/nrow(data)))]
+```
+35 HLP has been detected and in particular observation number 101 and 144 are 
+also outliers. Overall 10% of total observation are HLP.
+
+### Influential Points
+
+To detect influential I'll use the cooks distance, in particular if it's higher
+than 0.5 it means that the observation is an influential point.
+
+```{r}
+cook = cooks.distance(wls)
+max(cook)
+```
+As shown above the model present 1 influential point since the cooks
+distance is above the threshold. In particular this observation (number 144) is
+both outlier and HL, and has the maximum value observed in this dataset
+for the independent variable real_cap_var at 12%. This situation in this specific
+dataset that covers from 2018 to 2024 has not been detected much times but it is 
+a recurrent situation in bitcoin history, therefore I won't remove the observation.
+
+### Final Consideration On Unusual Obs 
+
+Several unusual observations have been detected, outliers mainly because of 
+high volatility periods, and 2 of them are also high leverage points. Since
+i want the model to be trained also during these extreme conditions i won't take
+out any of these points, but since there is one influential point I keep in mind 
+that it could influence the estimation of the coefficients.
+Given the complexity of the phenomenon being studied and the limited number of 
+variables included in the model, it is reasonable to acknowledge these unusual 
+points as a consequence of omitted relevant variables that have yet to be 
+identified. For future work, it will be important to explore these variables further.
+
+# Interpretation Of The Coefficients
+
+Follows the values of the coefficients and their associated uncertainty.
+
+```{r}
+summary = summary(wls)
+summary$coefficients[,c(1,2)]
+```
+- intercept = it represents the average return of bitcoin when the effects of 
+the independent variables are not taken into account (all covariates = 0). This
+value corresponds to -4.3%. 
+
+- fg_value = for a unit increase in the fear and greed index the return of bitcoin
+are expected to increase by 0.18% keeping all other covariates constant.
+
+- fed_asset = for a positive variation of 1 million dollars of the belance sheet 
+of the american central bank the average return of bitcoin is expected to 
+increase by a tiny value. For a billion dollar increase instead the average return
+is expected to increase by 0.01988% keeping all others variables constant. 
+
+- mvrv_zscore = for a 1 unit increase in the mvrv_zscore metric the average
+return of bitcoin is expected to decrease by 4.52%, keepign all other variables
+constant.
+
+- real_cap_var =  for every one percentage point increase in the realized 
+capitalization percentage, the expected return of bitcoin increases by approximately
+3.50%, keeping all other variables constant. This means that as more capital 
+flows into the bitcoin market , the returns of bitcoin are expected to increase. 
+
+
+In particular we can check that for all coefficients the confidence interval
+does not contain the 0.
+
+```{r, echo=FALSE}
+confint(wls)
+```
+
+# Testing The Parameters To Be Different From Zero
+
+As shown in the summary output at page 9 all p-values are smaller than any common
+level of significance, therefore we can accept the alternative hypotesis
+that the coefficients are significantly different from zero, and therefore they
+have influence on the expected value of bitcoin return. Follows the p-values:
+
+```{r, echo=FALSE}
+summary$coefficients[,4]
+```
+
+# Anova Between Full Model and Best Model
+
+Let's compare the full model and the best model defined. To do so it's appropriate
+to perform an anova test, and check if there are significant differences between
+the 2 models. We can expect to see such differences since the model chosen is not
+the best fit (in terms of training sample) but the best in terms of test mse. Here
+the hypotesis tested would be: 
+
+\[
+H_0: \beta_k = 0, \quad \text{for each } k \text{ (variables excluded dont have 
+a significant effect)}
+\]
+
+\[
+H_A: \exists \, k \text{ such that } \beta_k \neq 0 \text{ (at least one variable removed
+has a significant effect)}
+\]
+Where betak correspond to the variables excluded in the nested model. 
+
+```{r, echo=FALSE}
+full_model = lm(log_btc ~ . + I(log_nifty^2)
+                      - fg_weights, data = data, 
+                       weights = data$fg_weights)
+```
+
+```{r}
+anova(full_model, wls)
+```
+As expected we can see that there is at least one variable excluded that has a 
+coefficient significantly different from 0. We can conclude that the 2 models
+are significantly different. Although this result I will keep the nested model
+as final model since increasing the complexity will of course increase the 
+variability of the response explained but will ruin the performance of the 
+predictions, as shown at page 7 with the LOOCV. 
+
+# Goodness Of Fit Measure
+
+The proper goodness of fit measure for wls is R^2 or adjust R^2 that
+takes into account also the  number of parameters. This coefficient of 
+determination measure the variability of the response actually explained by
+the linear regression model. We can get this value form the summary of the model.
+
+```{r}
+summary$adj.r.squared
+```
+The model explains around 53% of the variability of bitcoin return, I would say
+it's not a bad fit since we are just using 4 variables, so not a complex model. 
+I believe that with the data used this is the best possible model, but of course
+since the adjust R^2 is not very high there are some issues. As sad previusly
+this could be a consequence of misspecification of the deterministic part, 
+the main problem i believe is omission of relevant predictors rather than inclusion
+of non relevant predictors. This misspecification could introduce some bias in 
+the coefficients estimated. Finding new variables that can explain more variability
+of the response should be a main concern for future works and for a deeper 
+understanding of the cryptocurrency market.
+As shown from the graph at page 6 for the adjust R^2 criterion, we can see that
+the best model is with 13 variables, this model reaches around 55% of the variability
+of the response explained, but at what cost? Drastically increasing the complexity
+and giving up prediction performance, I believe this is not a good choice since 
+the predictive ability is crucial.
+
+# Prediction
+
+Let's try to see what is be the prediction for the past week and compare to the 
+real value observed. The week taken into account is from 19/02/2025 to 26/02/2025
+```{r}
+(prediction = predict(wls, newdata = data.frame(fg_value = 21, fed_asset = -16231,
+                                                 mvrv_zscore = 1.85, 
+              real_cap_var = 0.08),type = "response", interval = "confidence"))
+```
+The model predict a negative return of -8.91%, in reality from 19 to 26 February
+2025 the price dropped 12.03%. With an error of 3.12% from the fit and 1.69% from
+the lower bound of the confidence interval. Not the best prediction since the
+real observed value of the y is outside the range. 
+
+# Fake Data Simulation
+
+Let's simulate n data points from the fitted regression model, assuming the
+estimated parameters as the true parameters. Basically I use the estimated 
+coefficients and residual variance from the wls model to generate new datasets 
+(fake data). 
+If the points in the observed vs. Simulated plot align well with the y=x line, 
+it suggests that the simulated values are close to the observed values, 
+indicating a good model fit.
+
+```{r}
+set.seed(123456)
+n = nrow(data)
+X = model.matrix(wls)  
+beta = coef(wls)       
+
+ 
+y_sim = X %*% beta + rnorm(n, mean = 0, sd = sigma(wls) / sqrt(data$fg_weights))
+
+data_simulated = data.frame(Observed = data$log_btc, Simulated = y_sim)
+
+for (i in 1) {
+  plot(data_simulated$Observed, data_simulated$Simulated,
+       main = "Observed Values vs. Simulated Values (WLS)",
+       xlab = "Observed Values",
+       ylab = "Simulated Values",
+       pch = 19,
+       col = rgb(1, 0.5, 0, 0.5))
+  abline(0, 1, col = "black")
+}
+```
+
+From the plot we can see that the points are mainly around the black line, that 
+indicates good fit. We have to keep in mind that there is some noise and for
+some points the simulated value is far away from the observed value, this could 
+suggest some bias of the coefficient, probably due to misspecification. 
+We can conclude that the model predicts sufficiently good the response variable
+but could be further more improved, probably by adding new variables, 
+yet to be discovered, or to train the model over all lifespan of bitcoin, starting
+from 2008.  
