@@ -5,7 +5,7 @@ The aims of the project is to create a roboust linear model to exlain the weekly
 Bitcoin_linear_model.Rmd is the file used for creating the report
 bitcoin_linear_model_full_code represents all the codes need to reproduce the analysis 
 btc_weekly_data5.csv contains the data used for the analysis, already cleaned
-report.pdf shows the final report with explanation and consideration
+report.pdf shows the final report with explanation and consideration.
 
 ## Languages used: 
 * r
